@@ -1,0 +1,17 @@
+build/
+out/
+dist/
+vendor/
+*.user
+*.pro.user
+CMakeUserPresets.json
+compile_commands.json
+.vscode/
+.idea/
+.cache/
+*.exe
+*.dll
+*.obj
+*.o
+*.a
+

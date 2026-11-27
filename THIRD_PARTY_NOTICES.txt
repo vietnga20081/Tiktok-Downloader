@@ -1,0 +1,70 @@
+================================================================================
+TIKTOK DOWNLOADER - C++ EDITION
+THIRD-PARTY SOFTWARE NOTICES AND LICENSE INFORMATION
+================================================================================
+
+Ứng dụng này sử dụng hoặc tương tác với các thành phần phần mềm nguồn mở bên thứ ba
+dưới đây. Khi phân phối bản thực thi (đặc biệt là gói Single EXE hoặc bản liên kết tĩnh),
+người phân phối có trách nhiệm giữ nguyên tệp thông báo bản quyền này và tuân thủ đầy đủ
+nghĩa vụ giấy phép tương ứng của từng thành phần.
+
+--------------------------------------------------------------------------------
+1. Qt 6 Toolkit (QtCore, QtGui, QtWidgets)
+--------------------------------------------------------------------------------
+Website: https://www.qt.io/
+License: GNU Lesser General Public License v3.0 (LGPLv3) / GPLv3 (tùy module và cấu hình)
+
+Lưu ý nghĩa vụ phân phối (LGPLv3):
+- Khi liên kết động (dynamic linking / self-extracting bundle chứa các tệp Qt6*.dll):
+  Người dùng cuối có quyền thay thế các thư viện chia sẻ Qt trong thư mục giải nén.
+- Khi liên kết tĩnh (static Qt build):
+  Cần cung cấp mã nguồn hoặc tệp đối tượng liên kết (object files / static relinking kit)
+  hoặc phát hành toàn bộ mã nguồn tương thích theo điều khoản LGPLv3 / GPLv3 hiện hành,
+  trừ khi sở hữu giấy phép thương mại hợp lệ từ The Qt Company.
+- Toàn văn giấy phép LGPLv3: https://www.gnu.org/licenses/lgpl-3.0.html
+
+--------------------------------------------------------------------------------
+2. yt-dlp (External / Embedded Media Extractor Backend)
+--------------------------------------------------------------------------------
+Website: https://github.com/yt-dlp/yt-dlp
+License: The Unlicense (Public Domain Dedication)
+
+This is free and unencumbered software released into the public domain.
+Anyone is free to copy, modify, publish, use, compile, sell, or distribute
+yt-dlp, either in source code form or as a compiled binary, for any purpose,
+commercial or non-commercial, and by any means.
+Chi tiết: https://github.com/yt-dlp/yt-dlp/blob/master/LICENSE
+
+--------------------------------------------------------------------------------
+3. FFmpeg (External / Embedded Audio-Video Processing Tool)
+--------------------------------------------------------------------------------
+Website: https://ffmpeg.org/
+License: GNU Lesser General Public License v2.1+ (LGPLv2.1+) hoặc
+         GNU General Public License v2+/v3+ (nếu bản build FFmpeg bật --enable-gpl
+         hoặc --enable-version3).
+
+Lưu ý nghĩa vụ phân phối FFmpeg:
+- Kiểm tra cấu hình biên dịch cụ thể của tệp ffmpeg.exe được đóng gói bằng lệnh:
+  `ffmpeg -version`
+- Nếu đóng gói bản FFmpeg có bật `--enable-gpl`, việc phân phối kèm bản nhị phân FFmpeg
+  phải kèm theo thông báo giấy phép GPL tương ứng và quyền truy cập mã nguồn đúng phiên bản
+  FFmpeg đã biên dịch theo yêu cầu tại https://ffmpeg.org/legal.html.
+
+--------------------------------------------------------------------------------
+4. zlib Data Compression Library
+--------------------------------------------------------------------------------
+Website: https://zlib.net/
+Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler
+License: zlib License
+
+This software is provided 'as-is', without any express or implied warranty.
+
+--------------------------------------------------------------------------------
+5. MinGW-w64 Runtime & GCC Standard C++ Library (libstdc++, libgcc, winpthreads)
+--------------------------------------------------------------------------------
+Website: https://www.mingw-w64.org/ | https://gcc.gnu.org/
+License:
+- MinGW-w64 runtime: Zope Public License (ZPL) 2.1 / Public Domain / MIT-style
+- libstdc++ & libgcc: GPLv3 with GCC Runtime Library Exception v3.1
+- winpthreads: MIT / BSD 3-Clause License
+================================================================================

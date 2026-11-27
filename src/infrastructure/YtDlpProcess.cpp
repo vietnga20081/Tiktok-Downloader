@@ -6,6 +6,9 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <signal.h>
+#include <unistd.h>
 #endif
 
 #include "infrastructure/YtDlpProcess.h"
@@ -30,6 +33,10 @@ YtDlpProcess::YtDlpProcess(QObject *parent)
         [](QProcess::CreateProcessArguments *args) {
             args->flags |= CREATE_NO_WINDOW;
         });
+#else
+    m_process->setChildProcessModifier([] {
+        ::setpgid(0, 0);
+    });
 #endif
 
     m_timeoutTimer = new QTimer(this);
@@ -78,7 +85,9 @@ YtDlpProcess::~YtDlpProcess()
             killer.waitForFinished(800);
         }
 #else
-        Q_UNUSED(pid);
+        if (pid > 0) {
+            ::kill(-static_cast<pid_t>(pid), SIGKILL);
+        }
 #endif
         m_process->kill();
         m_process->waitForFinished(800);
@@ -251,6 +260,12 @@ void YtDlpProcess::requestStop(bool isTimeout)
         return;
     }
 
+#ifndef _WIN32
+    const qint64 pgid = m_startedPid > 0 ? m_startedPid : m_process->processId();
+    if (pgid > 0) {
+        ::kill(-static_cast<pid_t>(pgid), SIGTERM);
+    }
+#endif
     m_process->terminate();
     if (!m_killEscalationTimer->isActive()) {
         m_killEscalationTimer->start(900);
@@ -277,7 +292,9 @@ void YtDlpProcess::forceKillProcessTree()
              QStringLiteral("/T"), QStringLiteral("/F")});
     }
 #else
-    Q_UNUSED(pid);
+    if (pid > 0) {
+        ::kill(-static_cast<pid_t>(pid), SIGKILL);
+    }
 #endif
     if (m_process && m_process->state() != QProcess::NotRunning) {
         m_process->kill();

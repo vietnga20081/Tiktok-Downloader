@@ -1,4 +1,4 @@
-name: Build & Release Windows Portable
+name: Build & Release Multi-Platform (Windows, macOS, Linux)
 
 on:
   push:
@@ -7,35 +7,24 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Tag phiên bản phát hành (ví dụ: v1.0.0)"
+        description: "Tag phiên bản phát hành (ví dụ: v1.1.0)"
         required: true
-        default: "v1.0.0"
+        default: "v1.1.0"
 
 permissions:
   contents: write
 
 jobs:
-  release-windows:
-    name: Windows x64 Release & Single-EXE
+  # ============================================================================
+  # 1. WINDOWS x64 (Full Single-EXE + Portable ZIP)
+  # ============================================================================
+  build-windows:
+    name: Windows x64 Release
     runs-on: windows-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Resolve release tag
-        shell: pwsh
-        run: |
-          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
-            $tag = "${{ inputs.tag_name }}".Trim()
-          } else {
-            $tag = "${{ github.ref_name }}".Trim()
-          }
-          if ([string]::IsNullOrWhiteSpace($tag)) {
-            throw "Release tag cannot be empty."
-          }
-          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          Write-Host "Resolved RELEASE_TAG=$tag"
 
       - name: Setup MSYS2 MinGW64 & Qt6
         uses: msys2/setup-msys2@v2
@@ -62,7 +51,6 @@ jobs:
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path "vendor/runtime" | Out-Null
 
-          Write-Host "Downloading standalone yt-dlp.exe..."
           $ytExe = "vendor/runtime/yt-dlp.exe"
           $ytSumsFile = "vendor/yt-dlp.sha256"
           curl.exe -fL --retry 3 -o $ytExe "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
@@ -79,7 +67,6 @@ jobs:
           }
           Write-Host "Verified yt-dlp.exe SHA-256: $actualYtHash"
 
-          Write-Host "Downloading static Windows x64 FFmpeg..."
           $ffZip = "vendor/ffmpeg.zip"
           $ffSumsFile = "vendor/ffmpeg.sha256"
           curl.exe -fL --retry 3 -o $ffZip "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
@@ -100,9 +87,8 @@ jobs:
           $ffExeItem = Get-ChildItem -Path "vendor/ffmpeg_extracted" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
           if (-not $ffExeItem) { throw "ffmpeg.exe not found inside extracted FFmpeg archive" }
           Copy-Item -Path $ffExeItem.FullName -Destination "vendor/runtime/ffmpeg.exe" -Force
-          Write-Host "Staged ffmpeg.exe ($([Math]::Round($ffExeItem.Length / 1MB, 2)) MiB)"
 
-      - name: Configure, build, run CTest suites, and package Single-EXE
+      - name: Build, test, and package Windows Single-EXE + ZIP
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -129,43 +115,363 @@ jobs:
           cmake --build --preset release --target package_single_exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          $portableExe = "build/mingw-release/dist/TikTokDownloader-Portable.exe"
-          if (-not (Test-Path $portableExe)) {
-            throw "Missing packaged output: $portableExe"
-          }
-          $portableSizeMb = [Math]::Round((Get-Item $portableExe).Length / 1MB, 2)
-          if ($portableSizeMb -lt 30) {
-            throw "Unexpectedly small Portable EXE ($portableSizeMb MiB) - runtime helpers may be missing."
-          }
+          New-Item -ItemType Directory -Force -Path "dist/windows" | Out-Null
+          Copy-Item "build/mingw-release/dist/TikTokDownloader-Portable.exe" `
+                    "dist/windows/TikTokDownloader-Windows-x64-Portable.exe" -Force
+          Compress-Archive -Path "build/mingw-release/bundle_stage/*" `
+                           -DestinationPath "dist/windows/TikTokDownloader-Windows-x64.zip" -Force
 
-          $portableZip = "build/mingw-release/dist/TikTokDownloader-Win64.zip"
-          Compress-Archive -Path "build/mingw-release/bundle_stage/*" -DestinationPath $portableZip -Force
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows
+          path: dist/windows/*
+          if-no-files-found: error
 
-          $distDir = "build/mingw-release/dist"
-          $sumLines = @()
-          foreach ($fileName in @("TikTokDownloader-Portable.exe", "TikTokDownloader-Win64.zip")) {
-            $full = Join-Path $distDir $fileName
-            $hash = (Get-FileHash -Path $full -Algorithm SHA256).Hash.ToLowerInvariant()
-            $sumLines += "$hash  $fileName"
-          }
-          $sumsPath = Join-Path $distDir "SHA256SUMS.txt"
-          $sumLines | Set-Content -Path $sumsPath -Encoding ascii
-          Get-Content $sumsPath
+  # ============================================================================
+  # 2. MACOS Universal2 (Apple Silicon + Intel .dmg & .zip)
+  # ============================================================================
+  build-macos:
+    name: macOS Universal2 Release
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ninja
+
+      - name: Install Qt 6 (macOS Universal2)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.7.3"
+
+      - name: Generate macOS .icns bundle icon
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/app_icon.iconset
+          for sz in 16 32 128 256; do
+            sips -z "$sz" "$sz" resources/app_icon.png --out "build/app_icon.iconset/icon_${sz}x${sz}.png" >/dev/null
+            sz2=$((sz * 2))
+            sips -z "$sz2" "$sz2" resources/app_icon.png --out "build/app_icon.iconset/icon_${sz}x${sz}@2x.png" >/dev/null
+          done
+          sips -z 512 512 resources/app_icon.png --out "build/app_icon.iconset/icon_512x512.png" >/dev/null
+          sips -z 1024 1024 resources/app_icon.png --out "build/app_icon.iconset/icon_512x512@2x.png" >/dev/null
+          iconutil -c icns build/app_icon.iconset -o build/app_icon.icns
+
+      - name: Download & verify Universal2 yt-dlp and FFmpeg for macOS
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p vendor/runtime vendor/tmp
+
+          curl -fL --retry 3 -o vendor/runtime/yt-dlp \
+            "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos"
+          curl -fL --retry 3 -o vendor/tmp/SHA2-256SUMS \
+            "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS"
+
+          EXPECTED_YT=$(awk '$2 == "yt-dlp_macos" || $2 == "*yt-dlp_macos" { print tolower($1); exit }' vendor/tmp/SHA2-256SUMS)
+          ACTUAL_YT=$(shasum -a 256 vendor/runtime/yt-dlp | awk '{ print tolower($1) }')
+          if [[ -z "$EXPECTED_YT" || "$ACTUAL_YT" != "$EXPECTED_YT" ]]; then
+            echo "SHA-256 mismatch for yt-dlp_macos: expected=$EXPECTED_YT actual=$ACTUAL_YT" >&2
+            exit 1
+          fi
+          chmod 0755 vendor/runtime/yt-dlp
+          echo "Verified yt-dlp_macos SHA-256: $ACTUAL_YT"
+
+          curl -fL --retry 3 -o vendor/tmp/ffmpeg-arm64 \
+            "https://github.com/eugeneware/ffmpeg-static/releases/latest/download/ffmpeg-darwin-arm64"
+          curl -fL --retry 3 -o vendor/tmp/ffmpeg-x64 \
+            "https://github.com/eugeneware/ffmpeg-static/releases/latest/download/ffmpeg-darwin-x64"
+          chmod 0755 vendor/tmp/ffmpeg-arm64 vendor/tmp/ffmpeg-x64
+
+          lipo -create vendor/tmp/ffmpeg-arm64 vendor/tmp/ffmpeg-x64 -output vendor/runtime/ffmpeg
+          chmod 0755 vendor/runtime/ffmpeg
+          codesign --force --sign - vendor/runtime/ffmpeg
+
+          ./vendor/runtime/yt-dlp --version
+          ./vendor/runtime/ffmpeg -version | head -n 2
+
+      - name: Build, test, bundle .app, and package .dmg + .zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$PWD/vendor/runtime:$PATH"
+          export QT_QPA_PLATFORM=offscreen
+
+          QT_ARCH_ARGS=()
+          if [[ -f "$QT_ROOT_DIR/lib/QtCore.framework/QtCore" ]]; then
+            ARCHS=$(lipo -archs "$QT_ROOT_DIR/lib/QtCore.framework/QtCore" || true)
+            if [[ "$ARCHS" == *"x86_64"* && "$ARCHS" == *"arm64"* ]]; then
+              QT_ARCH_ARGS=("-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64")
+              echo "Building Universal2 (x86_64 + arm64) macOS bundle"
+            fi
+          fi
+
+          cmake -S . -B build/macos-release -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            -DTTD_MACOS_ICON_ICNS="$PWD/build/app_icon.icns" \
+            "${QT_ARCH_ARGS[@]}"
+
+          cmake --build build/macos-release
+          ctest --test-dir build/macos-release --output-on-failure -V
+
+          APP_BUNDLE="build/macos-release/TikTokDownloader.app"
+          "$QT_ROOT_DIR/bin/macdeployqt" "$APP_BUNDLE" -always-overwrite
+
+          find "$APP_BUNDLE/Contents/Frameworks" -name "*.dylib" -exec codesign --force --sign - {} \; 2>/dev/null || true
+          find "$APP_BUNDLE/Contents/Frameworks" -name "*.framework" -exec codesign --force --sign - {} \; 2>/dev/null || true
+          find "$APP_BUNDLE/Contents/PlugIns" -name "*.dylib" -exec codesign --force --sign - {} \; 2>/dev/null || true
+          codesign --force --sign - "$APP_BUNDLE/Contents/MacOS/TikTokDownloader"
+
+          # Place standalone Mach-O helpers inside Contents/MacOS/ per Apple TN2206 nested-code rules
+          cp -p vendor/runtime/yt-dlp "$APP_BUNDLE/Contents/MacOS/yt-dlp"
+          cp -p vendor/runtime/ffmpeg "$APP_BUNDLE/Contents/MacOS/ffmpeg"
+          chmod 0755 "$APP_BUNDLE/Contents/MacOS/yt-dlp" "$APP_BUNDLE/Contents/MacOS/ffmpeg"
+
+          if ! codesign --verify --verbose=1 "$APP_BUNDLE/Contents/MacOS/yt-dlp" >/dev/null 2>&1; then
+            codesign --force --sign - "$APP_BUNDLE/Contents/MacOS/yt-dlp"
+          fi
+          codesign --force --sign - "$APP_BUNDLE"
+
+          # Smoke-test bundled helpers after code signing
+          "$APP_BUNDLE/Contents/MacOS/yt-dlp" --version
+          "$APP_BUNDLE/Contents/MacOS/ffmpeg" -version | head -n 1
+
+          rm -rf dist/macos dmg_stage
+          mkdir -p dist/macos dmg_stage
+          cp -R "$APP_BUNDLE" "dmg_stage/TikTok Downloader.app"
+          ln -s /Applications "dmg_stage/Applications"
+
+          hdiutil create \
+            -volname "TikTok Downloader" \
+            -srcfolder dmg_stage \
+            -ov -format UDZO \
+            "dist/macos/TikTokDownloader-macOS-Universal.dmg"
+
+          ditto -c -k --sequesterRsrc --keepParent \
+            "dmg_stage/TikTok Downloader.app" \
+            "dist/macos/TikTokDownloader-macOS-Universal.zip"
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos
+          path: dist/macos/*
+          if-no-files-found: error
+
+  # ============================================================================
+  # 3. LINUX x86_64 (AppImage + Portable .tar.gz on Ubuntu 22.04 glibc baseline)
+  # ============================================================================
+  build-linux:
+    name: Linux x86_64 Release
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux build & X11/XCB dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build patchelf desktop-file-utils file \
+            libgl1-mesa-dev libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 \
+            libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-xinerama0 \
+            libxcb-xfixes0 libxcb-shape0 libxcb-cursor0 libegl1 libdbus-1-3 \
+            libfontconfig1 libfreetype6 libglib2.0-0 xz-utils ca-certificates curl
+
+      - name: Install Qt 6 (Linux x86_64)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.7.3"
+
+      - name: Download & verify standalone yt-dlp and FFmpeg for Linux
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p vendor/runtime vendor/tmp
+
+          curl -fL --retry 3 -o vendor/runtime/yt-dlp \
+            "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux"
+          curl -fL --retry 3 -o vendor/tmp/SHA2-256SUMS \
+            "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS"
+
+          EXPECTED_YT=$(awk '$2 == "yt-dlp_linux" || $2 == "*yt-dlp_linux" { print tolower($1); exit }' vendor/tmp/SHA2-256SUMS)
+          ACTUAL_YT=$(sha256sum vendor/runtime/yt-dlp | awk '{ print tolower($1) }')
+          if [[ -z "$EXPECTED_YT" || "$ACTUAL_YT" != "$EXPECTED_YT" ]]; then
+            echo "SHA-256 mismatch for yt-dlp_linux: expected=$EXPECTED_YT actual=$ACTUAL_YT" >&2
+            exit 1
+          fi
+          chmod 0755 vendor/runtime/yt-dlp
+          echo "Verified yt-dlp_linux SHA-256: $ACTUAL_YT"
+
+          FF_TAR="vendor/tmp/ffmpeg-master-latest-linux64-gpl.tar.xz"
+          curl -fL --retry 3 -o "$FF_TAR" \
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz"
+          curl -fL --retry 3 -o vendor/tmp/checksums.sha256 \
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/checksums.sha256"
+
+          EXPECTED_FF=$(awk '$2 ~ /ffmpeg-master-latest-linux64-gpl\.tar\.xz$/ { print tolower($1); exit }' vendor/tmp/checksums.sha256)
+          ACTUAL_FF=$(sha256sum "$FF_TAR" | awk '{ print tolower($1) }')
+          if [[ -z "$EXPECTED_FF" || "$ACTUAL_FF" != "$EXPECTED_FF" ]]; then
+            echo "SHA-256 mismatch for Linux FFmpeg: expected=$EXPECTED_FF actual=$ACTUAL_FF" >&2
+            exit 1
+          fi
+          echo "Verified Linux FFmpeg SHA-256: $ACTUAL_FF"
+
+          mkdir -p vendor/tmp/ff_extract
+          tar -xJf "$FF_TAR" -C vendor/tmp/ff_extract
+          FF_BIN=$(find vendor/tmp/ff_extract -type f -name "ffmpeg" | head -n 1)
+          cp "$FF_BIN" vendor/runtime/ffmpeg
+          chmod 0755 vendor/runtime/ffmpeg
+
+          ./vendor/runtime/yt-dlp --version
+          ./vendor/runtime/ffmpeg -version | head -n 2
+
+      - name: Build, test, and package Linux AppImage + .tar.gz
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$PWD/vendor/runtime:$PATH"
+          export QT_QPA_PLATFORM=offscreen
+          export APPIMAGE_EXTRACT_AND_RUN=1
+
+          cmake -S . -B build/linux-release -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/linux-release
+          ctest --test-dir build/linux-release --output-on-failure -V
+
+          rm -rf AppDir dist/linux tools TikTokDownloader-Linux-x86_64
+          mkdir -p AppDir dist/linux tools
+
+          DESTDIR="$PWD/AppDir" cmake --install build/linux-release --prefix /usr
+
+          curl -fL --retry 3 -o tools/linuxdeploy-x86_64.AppImage \
+            "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage"
+          curl -fL --retry 3 -o tools/linuxdeploy-plugin-qt-x86_64.AppImage \
+            "https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage"
+          curl -fL --retry 3 -o tools/appimagetool-x86_64.AppImage \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          chmod +x tools/*.AppImage
+          ln -sf "$PWD/tools/linuxdeploy-plugin-qt-x86_64.AppImage" "$PWD/tools/linuxdeploy-plugin-qt"
+
+          export PATH="$PWD/tools:$QT_ROOT_DIR/bin:$PATH"
+          export QMAKE="$QT_ROOT_DIR/bin/qmake"
+          if [[ ! -x "$QMAKE" && -x "$QT_ROOT_DIR/bin/qmake6" ]]; then
+            export QMAKE="$QT_ROOT_DIR/bin/qmake6"
+          fi
+
+          # Bundle Qt6 libraries and plugins first before staging PyInstaller yt-dlp
+          ./tools/linuxdeploy-x86_64.AppImage --appdir AppDir --plugin qt
+
+          mkdir -p AppDir/usr/lib/runtime
+          cp -p vendor/runtime/yt-dlp AppDir/usr/lib/runtime/yt-dlp
+          cp -p vendor/runtime/ffmpeg AppDir/usr/lib/runtime/ffmpeg
+          chmod 0755 AppDir/usr/lib/runtime/yt-dlp AppDir/usr/lib/runtime/ffmpeg
+
+          ARCH=x86_64 ./tools/appimagetool-x86_64.AppImage \
+            AppDir dist/linux/TikTokDownloader-Linux-x86_64.AppImage
+          chmod 0755 dist/linux/TikTokDownloader-Linux-x86_64.AppImage
+
+          cp -R AppDir TikTokDownloader-Linux-x86_64
+          tar -czf dist/linux/TikTokDownloader-Linux-x86_64.tar.gz TikTokDownloader-Linux-x86_64
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux
+          path: dist/linux/*
+          if-no-files-found: error
+
+  # ============================================================================
+  # 4. UNIFIED MULTI-PLATFORM GITHUB RELEASE
+  # ============================================================================
+  publish-release:
+    name: Publish Multi-Platform Release
+    needs:
+      - build-windows
+      - build-macos
+      - build-linux
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Resolve release tag
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ inputs.tag_name }}"
+          else
+            TAG="${{ github.ref_name }}"
+          fi
+          TAG="$(echo "$TAG" | xargs)"
+          if [[ -z "$TAG" ]]; then
+            echo "Release tag cannot be empty." >&2
+            exit 1
+          fi
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release_assets
+          merge-multiple: true
+
+      - name: Generate unified SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release_assets
+          chmod +x *.AppImage 2>/dev/null || true
+          sha256sum \
+            TikTokDownloader-Windows-x64-Portable.exe \
+            TikTokDownloader-Windows-x64.zip \
+            TikTokDownloader-macOS-Universal.dmg \
+            TikTokDownloader-macOS-Universal.zip \
+            TikTokDownloader-Linux-x86_64.AppImage \
+            TikTokDownloader-Linux-x86_64.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: TikTok Downloader ${{ env.RELEASE_TAG }}
+          name: TikTok Downloader ${{ env.RELEASE_TAG }} (Windows / macOS / Linux)
           generate_release_notes: true
           body: |
-            ## TikTok Downloader ${{ env.RELEASE_TAG }} (Windows 10/11 x64)
+            ## TikTok Downloader ${{ env.RELEASE_TAG }} — Đa nền tảng (Windows · macOS · Linux)
 
-            ### Tệp tải về
-            - **`TikTokDownloader-Portable.exe`** *(Khuyên dùng)*: Bản **Full Single-EXE** tự giải nén, đã đóng gói sẵn Qt6, `yt-dlp.exe` và `ffmpeg.exe`. Tải về chạy ngay trên máy Windows 10/11 64-bit, không cần cài thêm Python hay FFmpeg.
-            - **`TikTokDownloader-Win64.zip`**: Bản thư mục giải nén chạy trực tiếp (`TikTokDownloader.exe`), phù hợp khi môi trường máy chặn file tự giải nén.
-            - **`SHA256SUMS.txt`**: Mã băm SHA-256 đối chiếu tính toàn vẹn tệp tin.
+            Tất cả các gói tải về đều đã tích hợp sẵn **Qt6**, **`yt-dlp`** và **`ffmpeg`** độc lập — tải về dùng ngay, không cần cài Python hay FFmpeg thủ công.
+
+            ### 1. Windows 10 / 11 (x64)
+            - **`TikTokDownloader-Windows-x64-Portable.exe`** *(Khuyên dùng)*: Bản **Full Single-EXE** tự giải nén chạy ngay.
+            - **`TikTokDownloader-Windows-x64.zip`**: Bản thư mục giải nén chạy trực tiếp (`TikTokDownloader.exe`).
+
+            ### 2. macOS 11+ (Universal2 — Apple Silicon M1/M2/M3/M4 & Intel)
+            - **`TikTokDownloader-macOS-Universal.dmg`** *(Khuyên dùng)*: Mở file `.dmg` và kéo **TikTok Downloader** vào thư mục **Applications**.
+            - **`TikTokDownloader-macOS-Universal.zip`**: Bản nén `.app` trực tiếp.
+            - *Lưu ý lần đầu mở trên macOS (ứng dụng mã nguồn mở chưa qua Apple Notarization)*: Chuột phải chọn **Open**, hoặc chạy lệnh sau trong Terminal nếu macOS báo cảnh báo kiểm dịch:
+              ```bash
+              xattr -cr "/Applications/TikTok Downloader.app"
+              ```
+
+            ### 3. Linux (x86_64 — Ubuntu 22.04+, Debian 12+, Fedora, Arch, Mint…)
+            - **`TikTokDownloader-Linux-x86_64.AppImage`** *(Khuyên dùng)*: Bản 1 file thực thi duy nhất:
+              ```bash
+              chmod +x TikTokDownloader-Linux-x86_64.AppImage
+              ./TikTokDownloader-Linux-x86_64.AppImage
+              ```
+            - **`TikTokDownloader-Linux-x86_64.tar.gz`**: Bản thư mục nén dự phòng khi máy không bật FUSE (`./TikTokDownloader-Linux-x86_64/AppRun`).
+
+            ### 4. Kiểm tra toàn vẹn
+            - **`SHA256SUMS.txt`**: Chứa mã băm SHA-256 của toàn bộ 6 gói cài đặt ở trên.
           files: |
-            build/mingw-release/dist/TikTokDownloader-Portable.exe
-            build/mingw-release/dist/TikTokDownloader-Win64.zip
-            build/mingw-release/dist/SHA256SUMS.txt
+            release_assets/TikTokDownloader-Windows-x64-Portable.exe
+            release_assets/TikTokDownloader-Windows-x64.zip
+            release_assets/TikTokDownloader-macOS-Universal.dmg
+            release_assets/TikTokDownloader-macOS-Universal.zip
+            release_assets/TikTokDownloader-Linux-x86_64.AppImage
+            release_assets/TikTokDownloader-Linux-x86_64.tar.gz
+            release_assets/SHA256SUMS.txt

@@ -58,12 +58,18 @@ QString EmbeddedRuntimeExtractor::readEmbeddedLicenseNotices(const QString &reso
         return QString::fromUtf8(resFile.readAll());
     }
 
-    // Fallback: look next to executable or in working tree during unit tests
-    const QString appDirCandidate =
-        QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("THIRD_PARTY_NOTICES.txt"));
-    QFile diskFile(appDirCandidate);
-    if (diskFile.exists() && diskFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        return QString::fromUtf8(diskFile.readAll());
+    // Fallback: look next to executable or in macOS Resources / working tree
+    const QString appDir = QCoreApplication::applicationDirPath();
+    const QStringList fallbackCandidates = {
+        QDir(appDir).filePath(QStringLiteral("THIRD_PARTY_NOTICES.txt")),
+        QDir::cleanPath(QDir(appDir).filePath(QStringLiteral("../Resources/THIRD_PARTY_NOTICES.txt"))),
+        QDir::cleanPath(QDir(appDir).filePath(QStringLiteral("../share/doc/tiktokdownloader/THIRD_PARTY_NOTICES.txt")))
+    };
+    for (const QString &candidate : fallbackCandidates) {
+        QFile diskFile(candidate);
+        if (diskFile.exists() && diskFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            return QString::fromUtf8(diskFile.readAll());
+        }
     }
 
     return QString();
@@ -319,6 +325,13 @@ HelperExtractionItemResult EmbeddedRuntimeExtractor::extractSingleEntry(
     if (QFile::exists(rollbackPath)) {
         QFile::remove(rollbackPath);
     }
+
+#ifndef _WIN32
+    QFile::setPermissions(destPath,
+                          QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner
+                              | QFileDevice::ReadGroup | QFileDevice::ExeGroup
+                              | QFileDevice::ReadOther | QFileDevice::ExeOther);
+#endif
 
     res.ok = true;
     res.repairedCorruptFile = existingWasCorrupt;

@@ -6,6 +6,9 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <signal.h>
+#include <unistd.h>
 #endif
 
 #include "infrastructure/FfmpegProcess.h"
@@ -24,6 +27,10 @@ FfmpegProcess::FfmpegProcess(QObject *parent)
         [](QProcess::CreateProcessArguments *args) {
             args->flags |= CREATE_NO_WINDOW;
         });
+#else
+    m_process->setChildProcessModifier([] {
+        ::setpgid(0, 0);
+    });
 #endif
 
     m_timeoutTimer = new QTimer(this);
@@ -72,7 +79,9 @@ FfmpegProcess::~FfmpegProcess()
             killer.waitForFinished(800);
         }
 #else
-        Q_UNUSED(pid);
+        if (pid > 0) {
+            ::kill(-static_cast<pid_t>(pid), SIGKILL);
+        }
 #endif
         m_process->kill();
         m_process->waitForFinished(800);
@@ -184,6 +193,12 @@ void FfmpegProcess::requestStop(bool isTimeout)
         return;
     }
 
+#ifndef _WIN32
+    const qint64 pgid = m_startedPid > 0 ? m_startedPid : m_process->processId();
+    if (pgid > 0) {
+        ::kill(-static_cast<pid_t>(pgid), SIGTERM);
+    }
+#endif
     m_process->terminate();
     if (!m_killEscalationTimer->isActive()) {
         m_killEscalationTimer->start(800);
@@ -210,7 +225,9 @@ void FfmpegProcess::forceKillProcessTree()
              QStringLiteral("/T"), QStringLiteral("/F")});
     }
 #else
-    Q_UNUSED(pid);
+    if (pid > 0) {
+        ::kill(-static_cast<pid_t>(pid), SIGKILL);
+    }
 #endif
     if (m_process && m_process->state() != QProcess::NotRunning) {
         m_process->kill();

@@ -661,6 +661,54 @@ void ScannerTests::testYtDlpProcessWrapperTimeoutAndOutput()
             QVERIFY(!proc.isRunning());
         }
     }
+#else
+    // 2. Real stdout capture on POSIX (Linux / macOS)
+    const QString echoBin = QStandardPaths::findExecutable("echo");
+    if (!echoBin.isEmpty()) {
+        YtDlpProcess proc;
+        QSignalSpy spy(&proc, &IYtDlpRunner::finished);
+        ProcessRunSpec spec;
+        spec.executable = echoBin;
+        spec.arguments = {"SCANNER_POSIX_OK"};
+        spec.timeoutMs = 5000;
+        proc.start(spec);
+        QVERIFY(spy.wait(3000));
+        const auto res = spy.takeFirst().at(0).value<ProcessRunResult>();
+        QVERIFY(res.started);
+        QCOMPARE(res.exitCode, 0);
+        QVERIFY(QString::fromUtf8(res.stdOut).contains("SCANNER_POSIX_OK"));
+    }
+
+    // 3. Real timeout and cancel() handling with sleep on POSIX
+    const QString sleepBin = QStandardPaths::findExecutable("sleep");
+    if (!sleepBin.isEmpty()) {
+        {
+            YtDlpProcess proc;
+            QSignalSpy spy(&proc, &IYtDlpRunner::finished);
+            ProcessRunSpec spec;
+            spec.executable = sleepBin;
+            spec.arguments = {"10"};
+            spec.timeoutMs = 250;
+            proc.start(spec);
+            QVERIFY(spy.wait(4000));
+            const auto res = spy.takeFirst().at(0).value<ProcessRunResult>();
+            QVERIFY(res.timedOut);
+        }
+        {
+            YtDlpProcess proc;
+            QSignalSpy spy(&proc, &IYtDlpRunner::finished);
+            ProcessRunSpec spec;
+            spec.executable = sleepBin;
+            spec.arguments = {"10"};
+            spec.timeoutMs = 10000;
+            proc.start(spec);
+            QTimer::singleShot(80, &proc, &YtDlpProcess::cancel);
+            QVERIFY(spy.wait(4000));
+            const auto res = spy.takeFirst().at(0).value<ProcessRunResult>();
+            QVERIFY(res.cancelled);
+            QVERIFY(!proc.isRunning());
+        }
+    }
 #endif
 }
 

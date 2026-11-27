@@ -1,6 +1,6 @@
-# TikTok Downloader – C++ Edition
+# TikTok Downloader – C++ Multi-Platform Edition (Windows · macOS · Linux)
 
-Ứng dụng Windows viết lại từ `download.py` bằng C++17 và Qt6 Widgets.
+Ứng dụng Desktop đa nền tảng viết bằng C++17 và Qt6 Widgets, hỗ trợ **Windows 10/11 (x64)**, **macOS 11+ (Universal2: Apple Silicon & Intel)** và **Linux (x86_64 AppImage / tar.gz)**.
 
 ## Trạng thái
 
@@ -59,16 +59,21 @@ File build dự kiến:
 4. Configure preset `mingw-release`.
 5. Build preset `release`.
 
-## Phát hành tự động với GitHub Actions
+## Phát hành tự động đa nền tảng với GitHub Actions
 
-Workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) tự động cài đặt MSYS2 MinGW64 + Qt6, tải và xác minh SHA-256 cho `yt-dlp.exe` & `ffmpeg.exe` độc lập, chạy toàn bộ 4 bộ kiểm thử `CTest`, đóng gói `TikTokDownloader-Portable.exe` + `TikTokDownloader-Win64.zip` kèm `SHA256SUMS.txt` và tạo bản **GitHub Release**:
+Workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) chạy song song trên 3 hệ điều hành (`windows-latest`, `macos-latest`, `ubuntu-22.04`), tự động tải và xác minh SHA-256 cho `yt-dlp` & `ffmpeg` độc lập của từng nền tảng, chạy toàn bộ 4 bộ kiểm thử `CTest`, và đóng gói 6 bản phân phối kèm `SHA256SUMS.txt` lên **GitHub Releases**:
 
+- **Windows x64:** `TikTokDownloader-Windows-x64-Portable.exe` (Single-EXE) & `TikTokDownloader-Windows-x64.zip`
+- **macOS Universal2 (Apple Silicon + Intel):** `TikTokDownloader-macOS-Universal.dmg` & `TikTokDownloader-macOS-Universal.zip`
+- **Linux x86_64:** `TikTokDownloader-Linux-x86_64.AppImage` & `TikTokDownloader-Linux-x86_64.tar.gz`
+
+Kích hoạt phát hành:
 - **Cách 1 – Đẩy tag phiên bản:**
   ```powershell
-  git tag v1.0.0
-  git push origin v1.0.0
+  git tag -a v1.1.0 -m "TikTok Downloader v1.1.0"
+  git push origin v1.1.0
   ```
-- **Cách 2 – Chạy thủ công trên web:** Mở tab **Actions → Build & Release Windows Portable → Run workflow** và nhập tên tag.
+- **Cách 2 – Chạy thủ công trên web:** Mở tab **Actions → Build & Release Multi-Platform (Windows, macOS, Linux) → Run workflow** và nhập tên tag.
 
 ## Tài liệu
 

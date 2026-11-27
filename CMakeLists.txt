@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(TikTokDownloader VERSION 1.0.0 LANGUAGES CXX)
+project(TikTokDownloader VERSION 1.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -67,14 +67,25 @@ if(WIN32)
     set(TTD_WIN32_RC "${CMAKE_CURRENT_SOURCE_DIR}/resources/app_win32.rc")
 endif()
 
+set(TTD_MACOS_ICON_ICNS "" CACHE FILEPATH "Optional .icns bundle icon for macOS")
+set(TTD_MACOS_BUNDLE_SOURCES "")
+if(APPLE AND TTD_MACOS_ICON_ICNS AND EXISTS "${TTD_MACOS_ICON_ICNS}")
+    set(TTD_MACOS_BUNDLE_SOURCES "${TTD_MACOS_ICON_ICNS}")
+    set_source_files_properties("${TTD_MACOS_ICON_ICNS}" PROPERTIES
+        MACOSX_PACKAGE_LOCATION "Resources"
+    )
+endif()
+
 qt_add_executable(TikTokDownloader
     WIN32
+    MACOSX_BUNDLE
     src/main.cpp
     src/MainWindow.h
     src/MainWindow.cpp
     src/widgets/VideoRowWidget.h
     src/widgets/VideoRowWidget.cpp
     ${TTD_WIN32_RC}
+    ${TTD_MACOS_BUNDLE_SOURCES}
 )
 
 target_link_libraries(TikTokDownloader PRIVATE
@@ -105,13 +116,54 @@ set_target_properties(TikTokDownloader PROPERTIES
     OUTPUT_NAME "TikTokDownloader"
 )
 
-# Copy license notices next to built executable
-add_custom_command(TARGET TikTokDownloader POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY_NOTICES.txt"
-        "$<TARGET_FILE_DIR:TikTokDownloader>/THIRD_PARTY_NOTICES.txt"
-    COMMENT "Copying THIRD_PARTY_NOTICES.txt to build output"
-)
+if(APPLE)
+    set_target_properties(TikTokDownloader PROPERTIES
+        MACOSX_BUNDLE_GUI_IDENTIFIER "com.viettools.tiktokdownloader"
+        MACOSX_BUNDLE_BUNDLE_NAME "TikTok Downloader"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_HIGH_DPI_ENABLED TRUE
+    )
+    if(TTD_MACOS_BUNDLE_SOURCES)
+        get_filename_component(TTD_ICNS_FILENAME "${TTD_MACOS_ICON_ICNS}" NAME)
+        set_target_properties(TikTokDownloader PROPERTIES
+            MACOSX_BUNDLE_ICON_FILE "${TTD_ICNS_FILENAME}"
+        )
+    endif()
+    add_custom_command(TARGET TikTokDownloader POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+            "$<TARGET_BUNDLE_CONTENT_DIR:TikTokDownloader>/Resources"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY_NOTICES.txt"
+            "$<TARGET_BUNDLE_CONTENT_DIR:TikTokDownloader>/Resources/THIRD_PARTY_NOTICES.txt"
+        COMMENT "Copying THIRD_PARTY_NOTICES.txt into macOS .app Resources"
+    )
+else()
+    # Copy license notices next to built executable
+    add_custom_command(TARGET TikTokDownloader POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY_NOTICES.txt"
+            "$<TARGET_FILE_DIR:TikTokDownloader>/THIRD_PARTY_NOTICES.txt"
+        COMMENT "Copying THIRD_PARTY_NOTICES.txt to build output"
+    )
+endif()
+
+if(UNIX AND NOT APPLE)
+    include(GNUInstallDirs)
+    install(TARGETS TikTokDownloader
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+    )
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/resources/tiktokdownloader.desktop"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/applications"
+    )
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/resources/app_icon.png"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps"
+        RENAME "tiktokdownloader.png"
+    )
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY_NOTICES.txt"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/doc/tiktokdownloader"
+    )
+endif()
 
 # Phase 5: Native Win32 Static Self-Extracting Single-EXE Launcher & Packer
 if(WIN32 AND NOT TTD_STATIC_QT)

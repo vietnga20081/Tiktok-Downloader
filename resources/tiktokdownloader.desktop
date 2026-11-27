@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=TikTok Downloader
+Comment=Download TikTok channel and single videos with yt-dlp and FFmpeg
+Exec=TikTokDownloader
+Icon=tiktokdownloader
+Categories=Network;AudioVideo;Utility;
+Terminal=false

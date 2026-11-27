@@ -843,7 +843,13 @@ QWidget *MainWindow::buildSidebar()
     m_chooseFolderButton->setCursor(Qt::PointingHandCursor);
     auto *openFolderBtn = new QPushButton("Mở thư mục", body);
     openFolderBtn->setCursor(Qt::PointingHandCursor);
+#if defined(Q_OS_WIN)
     openFolderBtn->setToolTip("Mở thư mục lưu hiện tại trong Windows Explorer");
+#elif defined(Q_OS_MACOS)
+    openFolderBtn->setToolTip("Mở thư mục lưu hiện tại trong Finder");
+#else
+    openFolderBtn->setToolTip("Mở thư mục lưu hiện tại trong trình quản lý tệp");
+#endif
     folderBtnRow->addWidget(m_chooseFolderButton, 1);
     folderBtnRow->addWidget(openFolderBtn, 1);
     layout->addLayout(folderBtnRow);
@@ -905,6 +911,9 @@ QWidget *MainWindow::buildSidebar()
     m_cookieCombo->addItem("Google Chrome", "chrome");
     m_cookieCombo->addItem("Microsoft Edge", "edge");
     m_cookieCombo->addItem("Mozilla Firefox", "firefox");
+#if defined(Q_OS_MACOS)
+    m_cookieCombo->addItem("Apple Safari", "safari");
+#endif
     layout->addWidget(cookieLabel);
     layout->addWidget(m_cookieCombo);
     connect(m_cookieCombo, &QComboBox::currentIndexChanged, this, [this](int) { saveCurrentSettings(); });
@@ -1380,9 +1389,9 @@ void MainWindow::openOutputFolder()
     }
 
     if (!QDesktopServices::openUrl(QUrl::fromLocalFile(QDir::cleanPath(rawPath)))) {
-        appendLog("Không thể mở thư mục trong Explorer: " + rawPath, LogLevel::Error);
+        appendLog("Không thể mở thư mục lưu: " + rawPath, LogLevel::Error);
     } else {
-        appendLog("Đã mở thư mục lưu trong Windows Explorer.");
+        appendLog("Đã mở thư mục lưu đầu ra.");
     }
 }
 
@@ -1748,7 +1757,7 @@ void MainWindow::onYtDlpVersionChecked(bool ok, const QString &versionOrError, c
         appendLog(QString("Đã xác nhận yt-dlp phiên bản %1 (%2).")
                       .arg(versionOrError, QDir::toNativeSeparators(binaryPath)));
     } else {
-        m_statusLabel->setText("Chưa tìm thấy yt-dlp.exe");
+        m_statusLabel->setText("Chưa tìm thấy yt-dlp");
         appendLog(versionOrError + " Giao diện vẫn hoạt động bình thường.", LogLevel::Warn);
     }
 }
@@ -1759,7 +1768,7 @@ void MainWindow::onFfmpegVersionChecked(bool ok, const QString &versionOrError, 
         appendLog(QString("Đã xác nhận FFmpeg sẵn sàng (%1): %2")
                       .arg(QDir::toNativeSeparators(binaryPath), versionOrError));
     } else {
-        appendLog(versionOrError + " Nếu bật trộn nhiễu âm thanh, hãy đặt ffmpeg.exe cạnh ứng dụng hoặc trong PATH.",
+        appendLog(versionOrError + " Nếu bật trộn nhiễu âm thanh, hãy đặt ffmpeg cạnh ứng dụng hoặc trong PATH.",
                   LogLevel::Warn);
     }
 }

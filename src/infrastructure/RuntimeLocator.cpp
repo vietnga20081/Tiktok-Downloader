@@ -73,7 +73,13 @@ BinaryLocation RuntimeLocator::locateHelper(const QString &baseName,
             QDir(appDir).filePath(binaryName),
             QDir(appDir).filePath("bin/" + binaryName),
             QDir(appDir).filePath("runtime/" + binaryName),
-            QDir(appDir).filePath("tools/" + binaryName)
+            QDir(appDir).filePath("tools/" + binaryName),
+            // macOS .app bundle (Contents/MacOS/../Resources/runtime/<helper>)
+            QDir::cleanPath(QDir(appDir).filePath("../Resources/runtime/" + binaryName)),
+            QDir::cleanPath(QDir(appDir).filePath("../Resources/" + binaryName)),
+            // Linux AppImage / FHS prefix (usr/bin/../lib/runtime/<helper>)
+            QDir::cleanPath(QDir(appDir).filePath("../lib/runtime/" + binaryName)),
+            QDir::cleanPath(QDir(appDir).filePath("../lib/tiktokdownloader/runtime/" + binaryName))
         };
         for (const QString &candidate : bundledCandidates) {
             result.searchedLocations.append(QDir::toNativeSeparators(candidate));

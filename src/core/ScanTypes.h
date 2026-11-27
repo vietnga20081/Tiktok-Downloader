@@ -10,7 +10,8 @@ enum class CookieBrowser {
     None,
     Chrome,
     Edge,
-    Firefox
+    Firefox,
+    Safari
 };
 
 enum class ScanErrorCode {
@@ -75,6 +76,8 @@ inline QString cookieBrowserToCliName(CookieBrowser browser)
         return "edge";
     case CookieBrowser::Firefox:
         return "firefox";
+    case CookieBrowser::Safari:
+        return "safari";
     }
     return QString();
 }
@@ -90,6 +93,8 @@ inline QString cookieBrowserDisplayName(CookieBrowser browser)
         return "Microsoft Edge";
     case CookieBrowser::Firefox:
         return "Mozilla Firefox";
+    case CookieBrowser::Safari:
+        return "Apple Safari";
     }
     return "Không dùng cookies";
 }
@@ -105,6 +110,9 @@ inline CookieBrowser cookieBrowserFromKey(const QString &key)
     }
     if (clean == "firefox") {
         return CookieBrowser::Firefox;
+    }
+    if (clean == "safari") {
+        return CookieBrowser::Safari;
     }
     return CookieBrowser::None;
 }

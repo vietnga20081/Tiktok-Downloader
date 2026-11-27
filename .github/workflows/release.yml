@@ -1,0 +1,171 @@
+name: Build & Release Windows Portable
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Tag phiên bản phát hành (ví dụ: v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    name: Windows x64 Release & Single-EXE
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $tag = "${{ inputs.tag_name }}".Trim()
+          } else {
+            $tag = "${{ github.ref_name }}".Trim()
+          }
+          if ([string]::IsNullOrWhiteSpace($tag)) {
+            throw "Release tag cannot be empty."
+          }
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Resolved RELEASE_TAG=$tag"
+
+      - name: Setup MSYS2 MinGW64 & Qt6
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          path-type: inherit
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-binutils
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-zlib
+            mingw-w64-x86_64-qt6-base
+
+      - name: Export MinGW64 prefix
+        shell: msys2 {0}
+        run: |
+          echo "MINGW_PREFIX=$(cygpath -m /mingw64)" >> "$GITHUB_ENV"
+
+      - name: Download & verify standalone yt-dlp.exe and ffmpeg.exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path "vendor/runtime" | Out-Null
+
+          Write-Host "Downloading standalone yt-dlp.exe..."
+          $ytExe = "vendor/runtime/yt-dlp.exe"
+          $ytSumsFile = "vendor/yt-dlp.sha256"
+          curl.exe -fL --retry 3 -o $ytExe "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Failed downloading yt-dlp.exe" }
+          curl.exe -fL --retry 3 -o $ytSumsFile "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS"
+          if ($LASTEXITCODE -ne 0) { throw "Failed downloading yt-dlp SHA2-256SUMS" }
+
+          $expectedYtLine = Get-Content $ytSumsFile | Where-Object { $_ -match '^([0-9a-fA-F]{64})\s+\*?yt-dlp\.exe$' } | Select-Object -First 1
+          if (-not $expectedYtLine) { throw "Could not find yt-dlp.exe checksum in SHA2-256SUMS" }
+          $expectedYtHash = ($expectedYtLine -split '\s+')[0].ToLowerInvariant()
+          $actualYtHash = (Get-FileHash -Path $ytExe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualYtHash -ne $expectedYtHash) {
+            throw "yt-dlp.exe SHA-256 mismatch! Expected $expectedYtHash, got $actualYtHash"
+          }
+          Write-Host "Verified yt-dlp.exe SHA-256: $actualYtHash"
+
+          Write-Host "Downloading static Windows x64 FFmpeg..."
+          $ffZip = "vendor/ffmpeg.zip"
+          $ffSumsFile = "vendor/ffmpeg.sha256"
+          curl.exe -fL --retry 3 -o $ffZip "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
+          if ($LASTEXITCODE -ne 0) { throw "Failed downloading FFmpeg archive" }
+          curl.exe -fL --retry 3 -o $ffSumsFile "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/checksums.sha256"
+          if ($LASTEXITCODE -ne 0) { throw "Failed downloading FFmpeg checksums.sha256" }
+
+          $expectedFfLine = Get-Content $ffSumsFile | Where-Object { $_ -match '^([0-9a-fA-F]{64})\s+\*?ffmpeg-master-latest-win64-gpl\.zip$' } | Select-Object -First 1
+          if (-not $expectedFfLine) { throw "Could not find FFmpeg zip checksum in checksums.sha256" }
+          $expectedFfHash = ($expectedFfLine -split '\s+')[0].ToLowerInvariant()
+          $actualFfHash = (Get-FileHash -Path $ffZip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualFfHash -ne $expectedFfHash) {
+            throw "FFmpeg zip SHA-256 mismatch! Expected $expectedFfHash, got $actualFfHash"
+          }
+          Write-Host "Verified FFmpeg zip SHA-256: $actualFfHash"
+
+          Expand-Archive -Path $ffZip -DestinationPath "vendor/ffmpeg_extracted" -Force
+          $ffExeItem = Get-ChildItem -Path "vendor/ffmpeg_extracted" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          if (-not $ffExeItem) { throw "ffmpeg.exe not found inside extracted FFmpeg archive" }
+          Copy-Item -Path $ffExeItem.FullName -Destination "vendor/runtime/ffmpeg.exe" -Force
+          Write-Host "Staged ffmpeg.exe ($([Math]::Round($ffExeItem.Length / 1MB, 2)) MiB)"
+
+      - name: Configure, build, run CTest suites, and package Single-EXE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $mingwBin = ($env:MINGW_PREFIX -replace '/', '\') + '\bin'
+          $runtimeBin = Join-Path $PWD "vendor\runtime"
+          $env:PATH = "$mingwBin;$runtimeBin;$env:PATH"
+          $env:QT_QPA_PLATFORM = "offscreen"
+
+          $ytPath = ($PWD.Path -replace '\\', '/') + "/vendor/runtime/yt-dlp.exe"
+          $ffPath = ($PWD.Path -replace '\\', '/') + "/vendor/runtime/ffmpeg.exe"
+
+          cmake --preset mingw-release `
+            -DCMAKE_PREFIX_PATH="$env:MINGW_PREFIX" `
+            -DTTD_BUNDLE_YTDLP_PATH="$ytPath" `
+            -DTTD_BUNDLE_FFMPEG_PATH="$ffPath"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          cmake --build --preset release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          ctest --test-dir build/mingw-release --output-on-failure -V
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          cmake --build --preset release --target package_single_exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $portableExe = "build/mingw-release/dist/TikTokDownloader-Portable.exe"
+          if (-not (Test-Path $portableExe)) {
+            throw "Missing packaged output: $portableExe"
+          }
+          $portableSizeMb = [Math]::Round((Get-Item $portableExe).Length / 1MB, 2)
+          if ($portableSizeMb -lt 30) {
+            throw "Unexpectedly small Portable EXE ($portableSizeMb MiB) - runtime helpers may be missing."
+          }
+
+          $portableZip = "build/mingw-release/dist/TikTokDownloader-Win64.zip"
+          Compress-Archive -Path "build/mingw-release/bundle_stage/*" -DestinationPath $portableZip -Force
+
+          $distDir = "build/mingw-release/dist"
+          $sumLines = @()
+          foreach ($fileName in @("TikTokDownloader-Portable.exe", "TikTokDownloader-Win64.zip")) {
+            $full = Join-Path $distDir $fileName
+            $hash = (Get-FileHash -Path $full -Algorithm SHA256).Hash.ToLowerInvariant()
+            $sumLines += "$hash  $fileName"
+          }
+          $sumsPath = Join-Path $distDir "SHA256SUMS.txt"
+          $sumLines | Set-Content -Path $sumsPath -Encoding ascii
+          Get-Content $sumsPath
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: TikTok Downloader ${{ env.RELEASE_TAG }}
+          generate_release_notes: true
+          body: |
+            ## TikTok Downloader ${{ env.RELEASE_TAG }} (Windows 10/11 x64)
+
+            ### Tệp tải về
+            - **`TikTokDownloader-Portable.exe`** *(Khuyên dùng)*: Bản **Full Single-EXE** tự giải nén, đã đóng gói sẵn Qt6, `yt-dlp.exe` và `ffmpeg.exe`. Tải về chạy ngay trên máy Windows 10/11 64-bit, không cần cài thêm Python hay FFmpeg.
+            - **`TikTokDownloader-Win64.zip`**: Bản thư mục giải nén chạy trực tiếp (`TikTokDownloader.exe`), phù hợp khi môi trường máy chặn file tự giải nén.
+            - **`SHA256SUMS.txt`**: Mã băm SHA-256 đối chiếu tính toàn vẹn tệp tin.
+          files: |
+            build/mingw-release/dist/TikTokDownloader-Portable.exe
+            build/mingw-release/dist/TikTokDownloader-Win64.zip
+            build/mingw-release/dist/SHA256SUMS.txt

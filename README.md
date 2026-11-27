@@ -59,6 +59,17 @@ File build dự kiến:
 4. Configure preset `mingw-release`.
 5. Build preset `release`.
 
+## Phát hành tự động với GitHub Actions
+
+Workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) tự động cài đặt MSYS2 MinGW64 + Qt6, tải và xác minh SHA-256 cho `yt-dlp.exe` & `ffmpeg.exe` độc lập, chạy toàn bộ 4 bộ kiểm thử `CTest`, đóng gói `TikTokDownloader-Portable.exe` + `TikTokDownloader-Win64.zip` kèm `SHA256SUMS.txt` và tạo bản **GitHub Release**:
+
+- **Cách 1 – Đẩy tag phiên bản:**
+  ```powershell
+  git tag v1.0.0
+  git push origin v1.0.0
+  ```
+- **Cách 2 – Chạy thủ công trên web:** Mở tab **Actions → Build & Release Windows Portable → Run workflow** và nhập tên tag.
+
 ## Tài liệu
 
 - `docs/PROJECT.md`: mục tiêu, phạm vi, yêu cầu chức năng.

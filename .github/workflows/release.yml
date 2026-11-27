@@ -194,52 +194,65 @@ jobs:
           ./vendor/runtime/yt-dlp --version
           ./vendor/runtime/ffmpeg -version | head -n 2
 
-      - name: Build, test, bundle .app, and package .dmg + .zip
+      - name: Configure & build macOS Universal2
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARCH_FLAG=""
+          if [[ -f "$QT_ROOT_DIR/lib/QtCore.framework/QtCore" ]]; then
+            ARCHS=$(lipo -archs "$QT_ROOT_DIR/lib/QtCore.framework/QtCore" || true)
+            if [[ "$ARCHS" == *"x86_64"* && "$ARCHS" == *"arm64"* ]]; then
+              ARCH_FLAG="-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64"
+              echo "Building Universal2 (x86_64 + arm64) macOS bundle"
+            fi
+          fi
+
+          if [[ -n "$ARCH_FLAG" ]]; then
+            cmake -S . -B build/macos-release -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+              -DTTD_MACOS_ICON_ICNS="$PWD/build/app_icon.icns" \
+              "$ARCH_FLAG"
+          else
+            cmake -S . -B build/macos-release -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+              -DTTD_MACOS_ICON_ICNS="$PWD/build/app_icon.icns"
+          fi
+
+          cmake --build build/macos-release
+
+      - name: Run CTest suites on macOS
         shell: bash
         run: |
           set -euo pipefail
           export PATH="$PWD/vendor/runtime:$PATH"
           export QT_QPA_PLATFORM=offscreen
-
-          QT_ARCH_ARGS=()
-          if [[ -f "$QT_ROOT_DIR/lib/QtCore.framework/QtCore" ]]; then
-            ARCHS=$(lipo -archs "$QT_ROOT_DIR/lib/QtCore.framework/QtCore" || true)
-            if [[ "$ARCHS" == *"x86_64"* && "$ARCHS" == *"arm64"* ]]; then
-              QT_ARCH_ARGS=("-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64")
-              echo "Building Universal2 (x86_64 + arm64) macOS bundle"
-            fi
-          fi
-
-          cmake -S . -B build/macos-release -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
-            -DTTD_MACOS_ICON_ICNS="$PWD/build/app_icon.icns" \
-            "${QT_ARCH_ARGS[@]}"
-
-          cmake --build build/macos-release
           ctest --test-dir build/macos-release --output-on-failure -V
 
+      - name: Deploy Qt frameworks, stage helpers, and package .dmg + .zip
+        shell: bash
+        run: |
+          set -euo pipefail
           APP_BUNDLE="build/macos-release/TikTokDownloader.app"
           "$QT_ROOT_DIR/bin/macdeployqt" "$APP_BUNDLE" -always-overwrite
 
-          find "$APP_BUNDLE/Contents/Frameworks" -name "*.dylib" -exec codesign --force --sign - {} \; 2>/dev/null || true
-          find "$APP_BUNDLE/Contents/Frameworks" -name "*.framework" -exec codesign --force --sign - {} \; 2>/dev/null || true
-          find "$APP_BUNDLE/Contents/PlugIns" -name "*.dylib" -exec codesign --force --sign - {} \; 2>/dev/null || true
+          # Ad-hoc sign Qt frameworks, plugins, and main app BEFORE staging PyInstaller onefile yt-dlp
+          find "$APP_BUNDLE/Contents/Frameworks" -type f -name "*.dylib" -exec codesign --force --sign - {} \; 2>/dev/null || true
+          find "$APP_BUNDLE/Contents/Frameworks" -maxdepth 1 -name "*.framework" -exec codesign --force --sign - {} \; 2>/dev/null || true
+          find "$APP_BUNDLE/Contents/PlugIns" -type f -name "*.dylib" -exec codesign --force --sign - {} \; 2>/dev/null || true
           codesign --force --sign - "$APP_BUNDLE/Contents/MacOS/TikTokDownloader"
-
-          # Place standalone Mach-O helpers inside Contents/MacOS/ per Apple TN2206 nested-code rules
-          cp -p vendor/runtime/yt-dlp "$APP_BUNDLE/Contents/MacOS/yt-dlp"
-          cp -p vendor/runtime/ffmpeg "$APP_BUNDLE/Contents/MacOS/ffmpeg"
-          chmod 0755 "$APP_BUNDLE/Contents/MacOS/yt-dlp" "$APP_BUNDLE/Contents/MacOS/ffmpeg"
-
-          if ! codesign --verify --verbose=1 "$APP_BUNDLE/Contents/MacOS/yt-dlp" >/dev/null 2>&1; then
-            codesign --force --sign - "$APP_BUNDLE/Contents/MacOS/yt-dlp"
-          fi
           codesign --force --sign - "$APP_BUNDLE"
 
-          # Smoke-test bundled helpers after code signing
-          "$APP_BUNDLE/Contents/MacOS/yt-dlp" --version
-          "$APP_BUNDLE/Contents/MacOS/ffmpeg" -version | head -n 1
+          # Stage Universal2 yt-dlp (keep PyInstaller PKG archive untouched!) and signed FFmpeg into Resources/runtime/
+          mkdir -p "$APP_BUNDLE/Contents/Resources/runtime"
+          cp -p vendor/runtime/yt-dlp "$APP_BUNDLE/Contents/Resources/runtime/yt-dlp"
+          cp -p vendor/runtime/ffmpeg "$APP_BUNDLE/Contents/Resources/runtime/ffmpeg"
+          chmod 0755 "$APP_BUNDLE/Contents/Resources/runtime/yt-dlp" "$APP_BUNDLE/Contents/Resources/runtime/ffmpeg"
+
+          # Smoke-test bundled helpers directly inside the .app bundle
+          "$APP_BUNDLE/Contents/Resources/runtime/yt-dlp" --version
+          "$APP_BUNDLE/Contents/Resources/runtime/ffmpeg" -version | head -n 1
 
           rm -rf dist/macos dmg_stage
           mkdir -p dist/macos dmg_stage

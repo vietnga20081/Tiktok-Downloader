@@ -16,6 +16,19 @@ set(TTD_BUNDLE_FFMPEG_PATH "" CACHE FILEPATH "Optional standalone ffmpeg.exe to 
 
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core Widgets)
 
+# Workaround for QTBUG-137687 on Xcode 16.3+ / macOS 26 SDK where Carbon AGL.framework was removed
+if(APPLE AND TARGET WrapOpenGL::WrapOpenGL)
+    get_target_property(_ttd_gl_libs WrapOpenGL::WrapOpenGL INTERFACE_LINK_LIBRARIES)
+    if(_ttd_gl_libs)
+        string(REGEX REPLACE "-framework[ ;]+AGL" "" _ttd_gl_libs "${_ttd_gl_libs}")
+        string(REGEX REPLACE "[^;]*AGL\\.framework" "" _ttd_gl_libs "${_ttd_gl_libs}")
+        list(REMOVE_ITEM _ttd_gl_libs "" "AGL" "-framework AGL")
+        set_target_properties(WrapOpenGL::WrapOpenGL PROPERTIES
+            INTERFACE_LINK_LIBRARIES "${_ttd_gl_libs}"
+        )
+    endif()
+endif()
+
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateRuntimeQrc.cmake)
 ttd_generate_embedded_resources(TTD_GENERATED_QRC)
 

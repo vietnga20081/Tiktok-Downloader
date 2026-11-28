@@ -198,6 +198,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          exec > >(tee macos_build.log) 2>&1
+          trap 'echo "::error title=macOS Build Error::$(tail -n 30 macos_build.log | tr "\r\n" "  ")"' ERR
+
           ARCH_FLAG=""
           if [[ -f "$QT_ROOT_DIR/lib/QtCore.framework/QtCore" ]]; then
             ARCHS=$(lipo -archs "$QT_ROOT_DIR/lib/QtCore.framework/QtCore" || true)
@@ -210,13 +213,13 @@ jobs:
           if [[ -n "$ARCH_FLAG" ]]; then
             cmake -S . -B build/macos-release -G Ninja \
               -DCMAKE_BUILD_TYPE=Release \
-              -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+              -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
               -DTTD_MACOS_ICON_ICNS="$PWD/build/app_icon.icns" \
               "$ARCH_FLAG"
           else
             cmake -S . -B build/macos-release -G Ninja \
               -DCMAKE_BUILD_TYPE=Release \
-              -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+              -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
               -DTTD_MACOS_ICON_ICNS="$PWD/build/app_icon.icns"
           fi
 
@@ -226,6 +229,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          exec > >(tee macos_test.log) 2>&1
+          trap 'echo "::error title=macOS Test Error::$(tail -n 30 macos_test.log | tr "\r\n" "  ")"' ERR
           export PATH="$PWD/vendor/runtime:$PATH"
           export QT_QPA_PLATFORM=offscreen
           ctest --test-dir build/macos-release --output-on-failure -V
@@ -234,6 +239,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          exec > >(tee macos_pkg.log) 2>&1
+          trap 'echo "::error title=macOS Package Error::$(tail -n 30 macos_pkg.log | tr "\r\n" "  ")"' ERR
+
           APP_BUNDLE="build/macos-release/TikTokDownloader.app"
           "$QT_ROOT_DIR/bin/macdeployqt" "$APP_BUNDLE" -always-overwrite
 
@@ -462,7 +470,7 @@ jobs:
             - **`TikTokDownloader-Windows-x64-Portable.exe`** *(Khuyên dùng)*: Bản **Full Single-EXE** tự giải nén chạy ngay.
             - **`TikTokDownloader-Windows-x64.zip`**: Bản thư mục giải nén chạy trực tiếp (`TikTokDownloader.exe`).
 
-            ### 2. macOS 11+ (Universal2 — Apple Silicon M1/M2/M3/M4 & Intel)
+            ### 2. macOS 12+ (Universal2 — Apple Silicon M1/M2/M3/M4 & Intel)
             - **`TikTokDownloader-macOS-Universal.dmg`** *(Khuyên dùng)*: Mở file `.dmg` và kéo **TikTok Downloader** vào thư mục **Applications**.
             - **`TikTokDownloader-macOS-Universal.zip`**: Bản nén `.app` trực tiếp.
             - *Lưu ý lần đầu mở trên macOS (ứng dụng mã nguồn mở chưa qua Apple Notarization)*: Chuột phải chọn **Open**, hoặc chạy lệnh sau trong Terminal nếu macOS báo cảnh báo kiểm dịch:

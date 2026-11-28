@@ -1,6 +1,6 @@
 # TikTok Downloader – C++ Multi-Platform Edition (Windows · macOS · Linux)
 
-Ứng dụng Desktop đa nền tảng viết bằng C++17 và Qt6 Widgets, hỗ trợ **Windows 10/11 (x64)**, **macOS 11+ (Universal2: Apple Silicon & Intel)** và **Linux (x86_64 AppImage / tar.gz)**.
+Ứng dụng Desktop đa nền tảng viết bằng C++17 và Qt6 Widgets, hỗ trợ **Windows 10/11 (x64)**, **macOS 12+ (Universal2: Apple Silicon & Intel)** và **Linux (x86_64 AppImage / tar.gz)**.
 
 ## Trạng thái
 
